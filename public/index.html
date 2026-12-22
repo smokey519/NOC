@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NOC // Home Network SOC</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  :root {
+    --bg-0: #05060a;
+    --bg-1: #0a0c14;
+    --bg-2: #0f1220;
+    --surface: rgba(16,18,32,0.55);
+    --surface-2: rgba(22,26,46,0.65);
+    --surface-elev: rgba(30,34,60,0.75);
+    --border: rgba(120,140,255,0.12);
+    --border-strong: rgba(120,140,255,0.28);
+    --text: #e6e8f2;
+    --text-2: #a8adcc;
+    --text-3: #6b7094;
+    --accent: #7c8cff;
+    --accent-2: #5eead4;
+    --crit: #ff4d6d;
+    --high: #ff8a3d;
+    --med: #ffd166;
+    --low: #5eead4;
+    --info: #7c8cff;
+    --glass-blur: 18px;
+    --radius: 14px;
+    --radius-sm: 8px;
+    --font: 'Inter', system-ui, sans-serif;
+    --mono: 'JetBrains Mono', monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; background: var(--bg-0); color: var(--text); font-family: var(--font); overflow-x: hidden; overflow-y: auto; }
+  body {
+    background:
+      radial-gradient(1200px 600px at 10% -10%, rgba(124,140,255,0.18), transparent 60%),
+      radial-gradient(900px 500px at 90% 110%, rgba(94,234,212,0.12), transparent 60%),
+      var(--bg-0);
+  }
+  /* glass */
+  .glass {
+    background: linear-gradient(135deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+    backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.06);
+  }
+  .glass-strong {
+    background: linear-gradient(135deg, rgba(255,255,255,0.10), rgba(255,255,255,0.03));
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 48px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.08);
+  }
+  /* layout */
+  .app { display: flex; flex-direction: column; min-height: 100vh; padding: 12px; gap: 12px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-mark { width: 32px; height: 32px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; font-weight: 700; color: #05060a; }
+  .brand h1 { font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+  .brand span { font-size: 11px; color: var(--text-3); font-family: var(--mono); }
+  .status-pill { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--low); box-shadow: 0 0 10px var(--low); animation: pulse 2s infinite; }
+  .dot.off { background: var(--crit); box-shadow: 0 0 10px var(--crit); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+  .topbar-actions { display: flex; gap: 8px; }
+  .btn { background: rgba(124,140,255,0.12); border: 1px solid var(--border); color: var(--text); padding: 6px 12px; border-radius: var(--radius-sm); font-size: 12px; cursor: pointer; font-family: var(--font); transition: all .15s; }
+  .btn:hover { background: rgba(124,140,255,0.22); border-color: var(--border-strong); }
+  .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #05060a; border: none; font-weight: 600; }
+  .btn.danger { background: rgba(255,77,109,0.15); border-color: rgba(255,77,109,0.4); color: var(--crit); }
+
+  .main-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 460px 460px; gap: 12px; }
+  .panel { display: flex; flex-direction: column; min-height: 460px; overflow: hidden; }
+  .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .panel-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+  .panel-title .icon { color: var(--accent); }
+  .panel-body { flex: 1; overflow: auto; padding: 12px 14px; min-height: 0; }
+  .panel-body::-webkit-scrollbar { width: 6px; }
+  .panel-body::-webkit-scrollbar-thumb { background: rgba(124,140,255,0.25); border-radius: 3px; }
+
+  /* packet feed */
+  .packet-row { display: grid; grid-template-columns: 60px 90px 110px 110px 50px 50px 1fr; gap: 6px; font-family: var(--mono); font-size: 11px; padding: 6px; border-radius: 4px; align-items: start; }
+  .packet-row:hover { background: rgba(124,140,255,0.06); }
+  .packet-row.suspect-row { background: rgba(255,77,109,0.08); border-left: 2px solid var(--crit); }
+  .packet-row .proto { color: var(--accent-2); font-weight: 600; }
+  .packet-row .ip { color: var(--text-2); }
+  .packet-row .len { color: var(--text-3); text-align: right; }
+  .packet-row .info { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+  .packet-header { font-size: 9px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.08em; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+
+  /* alerts */
+  .alert { padding: 8px 10px; border-radius: var(--radius-sm); margin-bottom: 6px; border-left: 3px solid; font-size: 12px; }
+  .alert.critical { border-color: var(--crit); background: rgba(255,77,109,0.08); }
+  .alert.warn { border-color: var(--high); background: rgba(255,138,61,0.08); }
+  .alert.info { border-color: var(--info); background: rgba(124,140,255,0.08); }
+  .alert .title { font-weight: 600; margin-bottom: 2px; }
+  .alert .meta { font-size: 10px; color: var(--text-3); font-family: var(--mono); }
+  .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; text-transform: uppercase; }
+  .badge.crit { background: rgba(255,77,109,0.2); color: var(--crit); }
+  .badge.high { background: rgba(255,138,61,0.2); color: var(--high); }
+  .badge.med { background: rgba(255,209,102,0.2); color: var(--med); }
+  .badge.low { background: rgba(94,234,212,0.2); color: var(--low); }
+
+  /* device list */
+  .device-item { padding: 8px 10px; border-radius: var(--radius-sm); margin-bottom: 6px; background: rgba(255,255,255,0.02); border: 1px solid var(--border); cursor: pointer; transition: all .15s; }
+  .device-item:hover { border-color: var(--border-strong); background: rgba(124,140,255,0.06); }
+  .device-item.offline { opacity: 0.5; }
+  .device-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .device-ip { font-family: var(--mono); font-weight: 600; color: var(--accent); }
+  .device-nick { color: var(--text); margin-left: 6px; }
+  .device-nick input { background: transparent; border: 1px solid transparent; color: var(--text); font-family: var(--font); font-size: 13px; padding: 2px 4px; border-radius: 4px; width: 140px; }
+  .device-nick input:focus { border-color: var(--accent); outline: none; background: rgba(0,0,0,0.3); }
+  .device-traffic { font-family: var(--mono); font-size: 11px; color: var(--text-2); white-space: nowrap; }
+  .device-details { font-size: 11px; color: var(--text-3); margin-top: 4px; padding-left: 2px; }
+
+  /* settings */
+  .setting-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-label { color: var(--text-2); }
+  .toggle { width: 36px; height: 20px; background: rgba(255,255,255,0.1); border-radius: 10px; position: relative; cursor: pointer; transition: background .2s; }
+  .toggle.on { background: var(--accent); }
+  .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; background: #fff; border-radius: 50%; transition: transform .2s; }
+  .toggle.on::after { transform: translateX(16px); }
+  .setting-input { background: rgba(0,0,0,0.3); border: 1px solid var(--border); color: var(--text); padding: 4px 8px; border-radius: 6px; font-family: var(--mono); font-size: 11px; width: 90px; }
+  select.setting-input { width: 110px; }
+
+  /* viz */
+  .viz-panel { height: 38vh; min-height: 260px; }
+  .viz-body { padding: 0; position: relative; }
+  #viz { width: 100%; height: 100%; }
+  .viz-controls { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 5; }
+
+  /* modal */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px); display: none; z-index: 100; align-items: center; justify-content: center; }
+  .modal-backdrop.open { display: flex; }
+  .modal { width: 520px; max-width: 92vw; max-height: 85vh; overflow: auto; padding: 20px; }
+  .modal h2 { font-size: 16px; margin-bottom: 4px; }
+  .modal .sub { font-size: 12px; color: var(--text-3); font-family: var(--mono); margin-bottom: 14px; }
+  .modal-section { margin-bottom: 14px; }
+  .modal-section h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-3); margin-bottom: 6px; }
+  .modal-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px; border-bottom: 1px solid var(--border); }
+  .modal-row:last-child { border-bottom: none; }
+  .modal-row .k { color: var(--text-3); }
+  .modal-row .v { color: var(--text); font-family: var(--mono); }
+  .modal-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .port-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .port-chip { font-family: var(--mono); font-size: 10px; padding: 2px 6px; background: rgba(124,140,255,0.12); border: 1px solid var(--border); border-radius: 4px; }
+  .port-chip.open { background: rgba(94,234,212,0.12); border-color: rgba(94,234,212,0.3); color: var(--low); }
+  .traceroute-out { font-family: var(--mono); font-size: 11px; max-height: 160px; overflow: auto; background: rgba(0,0,0,0.3); padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+
+  /* bottom viz full width */
+  .viz-section { height: 300px; min-height: 260px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar glass">
+    <div class="brand">
+      <div class="brand-mark">N</div>
+      <div>
+        <h1>NOC // Home Network SOC</h1>
+        <span id="subnetLabel">192.168.2.0/24 · wlan0</span>
+      </div>
+    </div>
+    <div class="status-pill">
+      <div class="dot" id="captureDot"></div>
+      <span id="captureStatus">capture idle</span>
+      <span>·</span>
+      <span id="deviceCount">0 devices</span>
+      <span>·</span>
+      <span id="alertCount">0 alerts</span>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn" id="btnDiscover">Discover</button>
+      <button class="btn primary" id="btnLog">Start Log</button>
+      <button class="btn" id="btnClearAlerts">Clear Alerts</button>
+    </div>
+  </div>
+
+  <div class="main-grid">
+    <!-- 1: Live packet feed -->
+    <div class="panel glass">
+      <div class="panel-header">
+        <div class="panel-title"><span class="icon">▸</span> Live Packet Feed</div>
+        <div style="display:flex;gap:4px;align-items:center">
+          <button class="btn" id="btnPlay" style="padding:2px 8px;font-size:10px">Play</button>
+          <button class="btn" id="btnPause" style="padding:2px 8px;font-size:10px">Pause</button>
+          <button class="btn" id="btnStop" style="padding:2px 8px;font-size:10px">Stop</button>
+          <div style="font-size:10px;color:var(--text-3);font-family:var(--mono)" id="pktCount">0 pkts</div>
+        </div>
+      </div>
+      <div class="packet-header packet-row">
+        <div>#</div><div>Time</div><div>Source</div><div>Destination</div><div>Proto</div><div>Len</div><div>Info</div>
+      </div>
+      <div class="panel-body" id="packetFeed"></div>
+    </div>
+
+    <!-- 2: Alerts -->
+    <div class="panel glass">
+      <div class="panel-header">
+        <div class="panel-title"><span class="icon">⚠</span> Alerts & Suspect Patterns</div>
+        <div style="display:flex;gap:6px">
+          <button class="btn" id="tabAlerts" style="padding:2px 8px;font-size:10px">Alerts (<span id="alertBadge">0</span>)</button>
+          <button class="btn" id="tabSuspect" style="padding:2px 8px;font-size:10px">Suspect (<span id="suspectBadge">0</span>)</button>
+        </div>
+      </div>
+      <div class="panel-body" id="alertFeed"></div>
+      <div class="panel-body" id="suspectFeed" style="display:none"></div>
+    </div>
+
+    <!-- 3: Device list -->
+    <div class="panel glass">
+      <div class="panel-header">
+        <div class="panel-title"><span class="icon">◉</span> Devices</div>
+        <div style="font-size:10px;color:var(--text-3)" id="devCount2">0</div>
+      </div>
+      <div class="panel-body" id="deviceList"></div>
+    </div>
+
+    <!-- 4: Settings -->
+    <div class="panel glass">
+      <div class="panel-header">
+        <div class="panel-title"><span class="icon">⚙</span> Variables & Settings</div>
+      </div>
+      <div class="panel-body" id="settingsPanel"></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- modal -->
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal glass-strong" id="modal">
+    <h2 id="modalTitle">Device</h2>
+    <div class="sub" id="modalSub">—</div>
+    <div id="modalContent"></div>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
