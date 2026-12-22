@@ -20,6 +20,15 @@
     --text: #e6e8f2;
     --text-2: #a8adcc;
     --text-3: #6b7094;
+    --title-color: #e6e8f2;
+    --feed-color: #e6e8f2;
+    --alert-color: #e6e8f2;
+    --device-color: #e6e8f2;
+    --pkt-src: #5eead4;
+    --pkt-dst: #7c8cff;
+    --pkt-proto: #ffd166;
+    --pkt-info: #a8adcc;
+    --accent-text: #7c8cff;
     --accent: #7c8cff;
     --accent-2: #5eead4;
     --crit: #ff4d6d;
@@ -78,8 +87,15 @@
   .main-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 460px 460px; gap: 12px; }
   .panel { display: flex; flex-direction: column; min-height: 460px; overflow: hidden; }
   .panel-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); }
-  .panel-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+  .panel-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--title-color); display: flex; align-items: center; gap: 8px; }
   .panel-title .icon { color: var(--accent); }
+  .packet-feed { color: var(--feed-color); }
+  .packet-row .src { color: var(--pkt-src); }
+  .packet-row .dst { color: var(--pkt-dst); }
+  .packet-row .proto { color: var(--pkt-proto); }
+  .packet-row .info { color: var(--pkt-info); }
+  .alert { color: var(--alert-color); }
+  .device-item { color: var(--device-color); }
   .panel-body { flex: 1; overflow: auto; padding: 12px 14px; min-height: 0; }
   .panel-body::-webkit-scrollbar { width: 6px; }
   .panel-body::-webkit-scrollbar-thumb { background: rgba(124,140,255,0.25); border-radius: 3px; }

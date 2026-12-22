@@ -16,10 +16,11 @@ const state = {
 
 // ---------- websocket ----------
 let ws;
+let wsRetry = 0;
 function connectWS() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}`);
-  ws.onopen = () => { console.log('ws open'); };
+  ws.onopen = () => { console.log('ws open'); wsRetry = 0; };
   ws.onmessage = (e) => {
     let msg; try { msg = JSON.parse(e.data); } catch { return; }
     switch (msg.type) {
@@ -28,6 +29,7 @@ function connectWS() {
         state.settings = msg.settings || {};
         state.alerts = msg.alerts || [];
         state.suspectEvents = msg.suspectEvents || [];
+        applyAppearance();
         renderAll();
         break;
       case 'devices':
@@ -81,6 +83,7 @@ function connectWS() {
         break;
       case 'settings':
         state.settings = msg.settings;
+        applyAppearance();
         renderSettings();
         break;
       case 'capture_stopped':
@@ -91,7 +94,7 @@ function connectWS() {
         break;
     }
   };
-  ws.onclose = () => { setTimeout(connectWS, 2000); };
+  ws.onclose = () => { const d = Math.min(30000, 1000 * Math.pow(2, wsRetry++)); setTimeout(connectWS, d); };
 }
 connectWS();
 
@@ -101,6 +104,27 @@ function send(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.st
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
   return r.json();
+}
+
+function applyAppearance() {
+  const s = state.settings || {};
+  const root = document.documentElement;
+  const map = {
+    textColor: '--text',
+    text2Color: '--text-2',
+    titleColor: '--title-color',
+    feedColor: '--feed-color',
+    srcColor: '--pkt-src',
+    dstColor: '--pkt-dst',
+    protoColor: '--pkt-proto',
+    infoColor: '--pkt-info',
+    alertColor: '--alert-color',
+    deviceColor: '--device-color',
+    accentText: '--accent-text',
+  };
+  for (const [k, v] of Object.entries(map)) {
+    if (v && s[k]) root.style.setProperty(v, s[k]);
+  }
 }
 
 // ---------- packets ----------
@@ -135,8 +159,8 @@ function addPacket(pkt) {
   row.innerHTML = `
     <div>${pkt.no || ''}</div>
     <div>${pkt.ts ? parseFloat(pkt.ts).toFixed(3) : ''}</div>
-    <div class="ip">${pkt.src || ''}</div>
-    <div class="ip">${pkt.dst || ''}${pkt.dstPort ? ':'+pkt.dstPort : ''}</div>
+    <div class="src">${pkt.src || ''}</div>
+    <div class="dst">${pkt.dst || ''}${pkt.dstPort ? ':'+pkt.dstPort : ''}</div>
     <div class="proto">${pkt.proto || ''}</div>
     <div class="len">${pkt.len || ''}</div>
     <div class="info" title="${escapeHtml(pkt.info||'')}${pkt.suspectReason ? ' | SUSPECT: '+escapeHtml(pkt.suspectReason) : ''}">${escapeHtml(pkt.info||'')}${pkt.suspect ? ' ⚠' : ''}</div>`;
@@ -257,6 +281,26 @@ function renderSettings() {
     panel.appendChild(div);
   }
   // router integration section
+  const asec = document.createElement('div');
+  asec.style.marginTop = '10px';
+  const colorRows = [
+    { key: 'textColor', label: 'Base text' },
+    { key: 'text2Color', label: 'Secondary text' },
+    { key: 'titleColor', label: 'Titles' },
+    { key: 'feedColor', label: 'Packet feed text' },
+    { key: 'srcColor', label: 'Packet source' },
+    { key: 'dstColor', label: 'Packet destination' },
+    { key: 'protoColor', label: 'Protocol' },
+    { key: 'infoColor', label: 'Packet info' },
+    { key: 'alertColor', label: 'Alerts text' },
+    { key: 'deviceColor', label: 'Device list text' },
+    { key: 'accentText', label: 'Accent text' },
+  ];
+  asec.innerHTML = `
+    <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--text-3);margin:8px 0 4px">Appearance (text colors)</div>
+    ${colorRows.map(r => `<div class="setting-row"><div class="setting-label">${r.label}</div><input class="setting-input" type="color" data-key="${r.key}" value="${escapeAttr(state.settings[r.key] || '#ffffff')}"></div>`).join('')}`;
+  panel.appendChild(asec);
+
   const rsec = document.createElement('div');
   rsec.style.marginTop = '10px';
   rsec.innerHTML = `
@@ -299,13 +343,11 @@ function renderSettings() {
       pushSettings();
     });
   });
-  panel.querySelectorAll('.setting-input').forEach(inp => {
-    inp.addEventListener('change', () => {
+  panel.querySelectorAll('input[type="color"]').forEach(inp => {
+    inp.addEventListener('input', () => {
       const key = inp.dataset.key;
-      let v = inp.value;
-      if (inp.type === 'number') v = parseFloat(v);
-      state.settings[key] = v;
-      pushSettings();
+      state.settings[key] = inp.value;
+      applyAppearance();
     });
   });
 }

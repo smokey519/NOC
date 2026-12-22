@@ -50,6 +50,18 @@ let settings = {
   feedMaxPps: 15,
   showArp: false,
   promiscuous: true,
+  // appearance (text colors)
+  textColor: '#e6e8f2',
+  text2Color: '#a8adcc',
+  titleColor: '#e6e8f2',
+  feedColor: '#e6e8f2',
+  srcColor: '#5eead4',
+  dstColor: '#7c8cff',
+  protoColor: '#ffd166',
+  infoColor: '#a8adcc',
+  alertColor: '#e6e8f2',
+  deviceColor: '#e6e8f2',
+  accentText: '#7c8cff',
   routerUrl: 'http://192.168.2.1',
   routerUser: '',
   routerPass: '',
@@ -68,6 +80,9 @@ function loadState() {
       nicknameMap = raw.nicknames || {};
       settings = Object.assign(settings, raw.settings || {});
       if (raw.devices) devices = raw.devices;
+      // drop non-LAN / broadcast entries from persisted state
+      for (const ip of Object.keys(devices)) { if (!isLocalIp(ip)) delete devices[ip]; }
+      for (const ip of Object.keys(nicknameMap)) { if (!isLocalIp(ip)) delete nicknameMap[ip]; }
     }
   } catch (e) { console.error('loadState', e.message); }
 }
@@ -91,6 +106,11 @@ function pushAlert(level, title, detail) {
 function isLocalIp(ip) {
   // only treat RFC1918 / configured subnet hosts as LAN devices
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return false;
+  const parts = ip.split('.').map(Number);
+  // exclude network and broadcast addresses
+  if (parts[3] === 0 || parts[3] === 255) return false;
+  // exclude multicast
+  if (parts[0] >= 224 && parts[0] <= 239) return false;
   if (ip.startsWith('192.168.')) return true;
   if (ip.startsWith('10.')) return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
@@ -152,6 +172,7 @@ function runDiscovery() {
   });
 }
 function handleHost(ip, mac, vendor, found) {
+  if (!isLocalIp(ip)) return;
   found.add(ip);
   const d = ensureDevice(ip);
   if (mac) d.mac = mac;
@@ -166,6 +187,7 @@ function parseNmapDiscovery(out, found) {
     if (!ipm) continue;
     const ip = ipm[1].replace(/[()]/g, '');
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) continue;
+    if (!isLocalIp(ip)) continue;
     found.add(ip);
     const d = ensureDevice(ip);
     const mm = b.match(/MAC Address: ([0-9A-Fa-f:]{17})\s*\(([^)]*)\)/);
@@ -273,13 +295,15 @@ function traceroute(ip, cb) {
 
 // ---------- live packet capture ----------
 let captureProc = null;
+let captureManual = false;
 let trafficBuckets = {}; // ip -> {in: bytes, out: bytes, pkts}
 let srcStats = {}; // ip -> {pkts:[ts], ports:Set, dsts:Set}
 let trafficTimer = null;
 
 function startCapture() {
-  if (!settings.packetFeed) return;
+  if (settings.packetFeed === false) return;
   if (captureProc) return;
+  captureManual = false;
   try {
     const tsharkArgs = ['-i', IFACE, '-l', '-n'];
     if (!settings.promiscuous) tsharkArgs.push('-p');
@@ -379,6 +403,9 @@ function startCapture() {
   captureProc.on('close', (code) => {
     captureProc = null;
     broadcast({ type: 'capture_stopped', code });
+    if (settings.packetFeed && !captureManual) {
+      setTimeout(() => { if (!captureProc) startCapture(); }, 2000);
+    }
   });
   captureProc.on('error', (e) => {
     broadcast({ type: 'capture_error', error: e.message });
@@ -387,6 +414,7 @@ function startCapture() {
 }
 
 function stopCapture() {
+  captureManual = true;
   if (captureProc) { try { captureProc.kill(); } catch(e){} captureProc = null; }
 }
 
@@ -481,6 +509,10 @@ app.post('/api/log/stop', (req, res) => {
   res.json({ stopped: true, session: sess, dir: path.join(LOGS_DIR, sess||'') });
 });
 app.get('/api/log/status', (req, res) => res.json({ logging, session: logSession }));
+app.get('/api/health', (req, res) => {
+  const has = (c) => { try { require('child_process').execSync('command -v ' + c, { stdio: 'ignore' }); return true; } catch (e) { return false; } };
+  res.json({ ok: true, tools: { tshark: has('tshark'), arpScan: has('arp-scan'), nmap: has('nmap'), traceroute: has('traceroute'), ping: has('ping') } });
+});
 app.get('/api/alerts', (req, res) => res.json(alerts));
 app.get('/api/suspect', (req, res) => res.json(suspectEvents));
 app.post('/api/suspect/clear', (req, res) => { suspectEvents = []; broadcast({ type: 'suspect_cleared' }); res.json({ ok: true }); });
