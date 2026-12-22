@@ -17,7 +17,8 @@ A self-hosted, real-time **home network Security Operations Center (SOC)** dashb
 - **Device fingerprinting** — OUI vendor, hostname (reverse DNS), OS hints, guessed type.
 - **Recon tools per device** — traceroute, ping, port scan, nickname editing.
 - **Persistent state** — nicknames, settings, devices saved to `data/state.json`.
-- **Packet logging** — optional per-session capture to `logs/<timestamp>/` (packets.jsonl + snapshot.json); independent of live feed display.
+- **Appearance controls** — color pickers for base/secondary/title/packet-feed/source/destination/protocol/info/alert/device/accent text; applied live and persisted.
+- **Resilience** — capture auto-restarts on unexpected exit; WebSocket reconnect uses exponential backoff; `/api/health` reports tool availability.
 - **Live capture control** — start/stop capture separately; feed Play/Pause/Stop only affect client rendering.
 - **Settings panel** — auto-refresh, scan intensity, ports scope, thresholds, feed filters, promiscuous mode, router integration.
 
@@ -111,7 +112,7 @@ Open `http://localhost:8787` (port via `PORT` env).
 | POST | `/api/capture/stop` | Stop tshark capture |
 | POST | `/api/log/start` | Start packet logging (session dir) |
 | POST | `/api/log/stop` | Stop packet logging |
-| GET | `/api/log/status` | Logging status |
+| GET | `/api/health` | Tool availability (tshark, arp-scan, nmap, etc.) |
 | GET | `/api/alerts` | Alerts |
 | GET | `/api/suspect` | Suspect events |
 | POST | `/api/suspect/clear` | Clear suspect events |
