@@ -1,5 +1,5 @@
 {
-  "name": "network-dashboard",
+  "name": "netcontrol",
   "version": "1.0.0",
   "description": "Self-hosted home network SOC dashboard: device discovery, live packet feed, traffic analytics, suspicious-traffic heuristics, port/CVE scanning.",
   "main": "server.js",

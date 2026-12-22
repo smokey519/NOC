@@ -1,4 +1,4 @@
-# Network Dashboard — Home Network SOC
+# NetControl — Home Network SOC Dashboard
 
 A self-hosted, real-time **home network Security Operations Center (SOC)** dashboard. It discovers devices on your LAN, captures live packets with `tshark`, aggregates per-device traffic, flags suspicious patterns, scans ports/CVEs, and renders everything in a black glassmorphism UI over WebSockets.
 
