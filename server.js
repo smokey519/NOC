@@ -117,7 +117,20 @@ function isLocalIp(ip) {
   return false;
 }
 
+function isSafeUrl(u) {
+  if (typeof u !== 'string') return false;
+  try { const parsed = new URL(u); return parsed.protocol === 'http:' || parsed.protocol === 'https:'; }
+  catch (e) { return false; }
+}
+function isSafeCred(s) {
+  return typeof s === 'string' && !/[;&|`$(){}<>\s"']/.test(s);
+}
+function isSafeIp(ip) {
+  return typeof ip === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip) &&
+    ip.split('.').every(o => { const n = +o; return n >= 0 && n <= 255; });
+}
 function ensureDevice(ip) {
+  if (!isSafeIp(ip)) return null;
   if (!devices[ip]) {
     devices[ip] = {
       ip, nickname: nicknameMap[ip] || '',
@@ -293,6 +306,76 @@ function traceroute(ip, cb) {
   child.on('error', (e) => { broadcast({ type: 'traceroute_error', ip, error: e.message }); });
 }
 
+// ---------- process attribution (best-effort via ss) ----------
+const processMap = {}; // key: proto:ip:port -> process name
+const SYSTEM_SERVICES = {
+  22: 'SSH', 23: 'Telnet', 25: 'SMTP', 53: 'DNS', 67: 'DHCP', 68: 'DHCP',
+  80: 'HTTP', 123: 'NTP', 443: 'HTTPS', 445: 'SMB', 5353: 'mDNS',
+  3306: 'MySQL', 3389: 'RDP', 5432: 'Postgres', 6379: 'Redis', 8080: 'HTTP-alt',
+  8443: 'HTTPS-alt', 9100: 'Printer', 5355: 'LLMNR',
+};
+const BROWSER_NAMES = ['chrome','firefox','edge','brave','opera','safari','chromium'];
+const SYSTEM_NAMES = ['systemd','networkmanager','dnsmasq','avahi','sshd','cups','systemd-resolve','wpa_supplicant','dhclient','dbus'];
+
+function refreshProcessMap() {
+  exec('ss -tunap', { timeout: 5000 }, (err, stdout) => {
+    if (err || !stdout) return;
+    // reset
+    for (const k in processMap) delete processMap[k];
+    for (const line of stdout.split('\n')) {
+      const m = line.match(/^(tcp|udp)\s+\S+\s+\S+\s+\S+\s+(\S+):(\d+)\s+\S+\s+users:\(\("([^"]+)"/);
+      if (!m) continue;
+      const proto = m[1];
+      const ip = m[2].replace(/%.*/, '');
+      const port = m[3];
+      const name = m[4];
+      processMap[proto + ':' + ip + ':' + port] = name;
+    }
+  });
+}
+setInterval(refreshProcessMap, 5000);
+refreshProcessMap();
+
+function localProcessFor(pkt) {
+  const srcLocal = isLocalIp(pkt.src);
+  const dstLocal = isLocalIp(pkt.dst);
+  const protos = ['tcp', 'udp'];
+  const tryKeys = [];
+  if (srcLocal && pkt.srcPort) for (const p of protos) tryKeys.push(p + ':' + pkt.src + ':' + pkt.srcPort);
+  if (dstLocal && pkt.dstPort) for (const p of protos) tryKeys.push(p + ':' + pkt.dst + ':' + pkt.dstPort);
+  for (const k of tryKeys) {
+    if (processMap[k]) return processMap[k];
+  }
+  return null;
+}
+
+function classifyPacket(pkt) {
+  const port = parseInt(pkt.dstPort || pkt.srcPort || '0', 10);
+  const protoUpper = (pkt.proto || '').toUpperCase();
+  const SYSTEM_PROTOS = ['ARP','DNS','DHCP','ICMP','NTP','SSDP','MDNS','IGMP'];
+  const service = SYSTEM_SERVICES[port] ||
+    (SYSTEM_PROTOS.includes(protoUpper) ? protoUpper : (pkt.sni ? 'HTTPS' : (pkt.httpHost ? 'HTTP' : (pkt.proto || ''))));
+  const proc = localProcessFor(pkt);
+  let category = 'network';
+  if (proc) {
+    const low = proc.toLowerCase();
+    if (BROWSER_NAMES.some(b => low.includes(b))) category = 'browser';
+    else if (SYSTEM_NAMES.some(s => low.includes(s))) category = 'system';
+    else category = 'app';
+  } else if (SYSTEM_SERVICES[port] || SYSTEM_PROTOS.includes(protoUpper)) {
+    category = 'system';
+  }
+  let descriptor = '';
+  if (proc) descriptor = proc + ' (' + category + ')';
+  else if (pkt.sni) descriptor = 'web/HTTPS → ' + pkt.sni;
+  else if (pkt.httpHost) descriptor = 'web/HTTP → ' + pkt.httpHost;
+  else if (SYSTEM_SERVICES[port]) descriptor = 'system: ' + SYSTEM_SERVICES[port];
+  else if (SYSTEM_PROTOS.includes(protoUpper)) descriptor = 'system: ' + protoUpper;
+  else descriptor = (pkt.proto || 'packet').toLowerCase();
+  const host = pkt.sni || pkt.httpHost || '';
+  return { process: proc, service, category, descriptor, host };
+}
+
 // ---------- live packet capture ----------
 let captureProc = null;
 let captureManual = false;
@@ -318,6 +401,12 @@ function startCapture() {
       '-e', '_ws.col.Info',
       '-e', 'tcp.dstport',
       '-e', 'udp.dstport',
+      '-e', 'tcp.srcport',
+      '-e', 'udp.srcport',
+      '-e', 'tls.handshake.extensions_server_name',
+      '-e', 'http.host',
+      '-e', 'arp.src.proto_ipv4',
+      '-e', 'arp.dst.proto_ipv4',
       '-E', 'separator=|',
     ]));
   } catch (e) {
@@ -330,9 +419,12 @@ function startCapture() {
       if (!line.trim()) continue;
       const parts = line.split('|');
       const pkt = {
-        no: parts[0], ts: parts[1], src: parts[2], dst: parts[3],
+        no: parts[0], ts: parts[1], src: parts[2] || parts[13] || '', dst: parts[3] || parts[14] || '',
         proto: parts[4], len: parseInt(parts[5]) || 0, info: parts[6] || '',
         dstPort: parts[7] || parts[8] || '',
+        srcPort: parts[9] || parts[10] || '',
+        sni: parts[11] || '',
+        httpHost: parts[12] || '',
       };
       // traffic accounting
       if (pkt.src && pkt.src !== '') {
@@ -383,8 +475,14 @@ function startCapture() {
           pushAlert('warn', 'Suspicious traffic', `${pkt.src} -> ${pkt.dst} ${pkt.proto} ${pkt.info}`);
         }
       }
-      if (logging && logStream) { try { logStream.write(JSON.stringify(pkt)+'\n'); } catch(e){} }
-      broadcast({ type: 'packet', packet: pkt });
+const cls = classifyPacket(pkt);
+      pkt.process = cls.process;
+      pkt.service = cls.service;
+      pkt.category = cls.category;
+      pkt.descriptor = cls.descriptor;
+      pkt.host = cls.host;
+      if (logging && logStream) { try { logStream.write(JSON.stringify(pkt)+'\\n'); } catch(e){} }
+broadcast({ type: 'packet', packet: pkt });
       // ensure device exists for src/dst
       if (pkt.src && isLocalIp(pkt.src)) {
         ensureDevice(pkt.src);
@@ -465,19 +563,19 @@ app.post('/api/nickname', (req, res) => {
 });
 app.post('/api/scan', (req, res) => {
   const { ip, intensity } = req.body || {};
-  if (!ip) return res.status(400).json({ error: 'ip required' });
+  if (!isSafeIp(ip)) return res.status(400).json({ error: 'invalid ip' });
   portScan(ip, intensity || settings.scanIntensity);
   res.json({ started: true });
 });
 app.post('/api/traceroute', (req, res) => {
   const { ip } = req.body || {};
-  if (!ip) return res.status(400).json({ error: 'ip required' });
+  if (!isSafeIp(ip)) return res.status(400).json({ error: 'invalid ip' });
   traceroute(ip);
   res.json({ started: true });
 });
 app.post('/api/ping', (req, res) => {
   const { ip } = req.body || {};
-  if (!ip) return res.status(400).json({ error: 'ip required' });
+  if (!isSafeIp(ip)) return res.status(400).json({ error: 'invalid ip' });
   exec(`ping -c 4 -W 2 ${ip}`, { timeout: 15000 }, (err, stdout) => {
     res.json({ output: stdout || (err && err.message) });
   });
@@ -521,25 +619,28 @@ app.post('/api/alerts/clear', (req, res) => { alerts = []; broadcast({ type: 'al
 // ---------- router integration (best-effort) ----------
 app.post('/api/router/test', (req, res) => {
   const url = settings.routerUrl || 'http://192.168.2.1';
+  if (!isSafeUrl(url)) return res.status(400).json({ error: 'invalid router url' });
   const u = settings.routerUser || '';
   const pw = settings.routerPass || '';
-  const auth = (u || pw) ? `-u ${JSON.stringify(u+":"+pw)} ` : '';
-  exec(`curl -s -m 8 -k ${auth}${url}/ 2>/dev/null | head -c 400`, { timeout: 12000 }, (e, out) => {
-    res.json({ url, status: e ? 'error' : 'ok', snippet: (out||'').slice(0,400), error: e && e.message });
+  if ((u && !isSafeCred(u)) || (pw && !isSafeCred(pw))) return res.status(400).json({ error: 'invalid credentials' });
+  const auth = (u || pw) ? `-u ${JSON.stringify(u + ':' + pw)} ` : '';
+  exec(`curl -s -m 8 -k ${auth}${JSON.stringify(url + '/')} 2>/dev/null | head -c 400`, { timeout: 12000 }, (e, out) => {
+    res.json({ url, status: e ? 'error' : 'ok', snippet: (out || '').slice(0, 400), error: e && e.message });
   });
 });
 app.post('/api/router/clients', (req, res) => {
-  // Try common Sagemcom data endpoints with basic auth; return raw for inspection
   const url = settings.routerUrl || 'http://192.168.2.1';
+  if (!isSafeUrl(url)) return res.status(400).json({ error: 'invalid router url' });
   const u = settings.routerUser || '';
   const pw = settings.routerPass || '';
-  const auth = (u || pw) ? `-u ${u}:${pw} ` : '';
+  if ((u && !isSafeCred(u)) || (pw && !isSafeCred(pw))) return res.status(400).json({ error: 'invalid credentials' });
+  const auth = (u || pw) ? `-u ${JSON.stringify(u + ':' + pw)} ` : '';
   const paths = ['/api/v1/devices', '/api/devices', '/cgi-bin/get?devices', '/data/overview.json'];
   const results = {};
   let done = 0;
   for (const pt of paths) {
-    exec(`curl -s -m 6 -k ${auth}"${url}${pt}" 2>/dev/null | head -c 600`, { timeout: 10000 }, (e, out) => {
-      results[pt] = (out||'').slice(0,600) || (e && e.message) || '';
+    exec(`curl -s -m 6 -k ${auth}${JSON.stringify(url + pt)} 2>/dev/null | head -c 600`, { timeout: 10000 }, (e, out) => {
+      results[pt] = (out || '').slice(0, 600) || (e && e.message) || '';
       if (++done === paths.length) res.json({ url, results });
     });
   }

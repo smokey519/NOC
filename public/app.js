@@ -163,7 +163,7 @@ function addPacket(pkt) {
     <div class="dst">${pkt.dst || ''}${pkt.dstPort ? ':'+pkt.dstPort : ''}</div>
     <div class="proto">${pkt.proto || ''}</div>
     <div class="len">${pkt.len || ''}</div>
-    <div class="info" title="${escapeHtml(pkt.info||'')}${pkt.suspectReason ? ' | SUSPECT: '+escapeHtml(pkt.suspectReason) : ''}">${escapeHtml(pkt.info||'')}${pkt.suspect ? ' ⚠' : ''}</div>`;
+    <div class="info" title="${escapeHtml(pkt.descriptor ? pkt.descriptor+' | ' : '')}${escapeHtml(pkt.info||'')}${pkt.suspectReason ? ' | SUSPECT: '+escapeHtml(pkt.suspectReason) : ''}">${pkt.descriptor ? '<span class="desc">['+escapeHtml(pkt.descriptor)+']</span> ' : ''}${escapeHtml(pkt.info||'')}${pkt.suspect ? ' ⚠' : ''}</div>`;
   feed.insertBefore(row, feed.firstChild);
   while (feed.children.length > 300) feed.removeChild(feed.lastChild);
 }
